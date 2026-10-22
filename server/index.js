@@ -33,13 +33,19 @@ import projectRoutes from './routes/projects.js';
 dotenv.config();
 
 const app = express();
+app.set('etag', false);
 app.use(cors());
 app.use(express.json());
 
-// --- DEBUG LOGGER MIDDLEWARE ---
+// --- DEBUG LOGGER & NO-CACHE MIDDLEWARE ---
 app.use((req, res, next) => {
     const timestamp = new Date().toISOString();
     console.log(`[${timestamp}] ${req.method} ${req.url} (IP: ${req.ip})`);
+    if (req.url.startsWith('/api')) {
+        res.set('Cache-Control', 'no-store, no-cache, must-revalidate, proxy-revalidate');
+        res.set('Pragma', 'no-cache');
+        res.set('Expires', '0');
+    }
     next();
 });
 

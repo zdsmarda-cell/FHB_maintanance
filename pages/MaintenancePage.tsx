@@ -446,13 +446,22 @@ export const MaintenancePage = ({ user, onNavigate }: MaintenancePageProps) => {
                 }
             } else {
                 if (editingId) {
-                    await api.put(`/maintenance/${editingId}`, payload);
+                    const updated = await api.put(`/maintenance/${editingId}`, payload);
+                    if (updated && updated.id) {
+                        setTemplates(prev => prev.map(item => item.id === editingId ? { ...item, ...updated, techIds: selectedTechIds, techId: selectedTechIds[0] || '' } : item));
+                        if (selectedTemplate?.id === editingId) {
+                            setSelectedTemplate(prev => prev ? { ...prev, ...updated, techIds: selectedTechIds, techId: selectedTechIds[0] || '' } : prev);
+                        }
+                    }
                 } else {
-                    await api.post('/maintenance', payload);
+                    const created = await api.post('/maintenance', payload);
+                    if (created && created.id) {
+                        setTemplates(prev => [...prev, { ...created, techIds: selectedTechIds, techId: selectedTechIds[0] || '', generatedRequestCount: 0 }]);
+                    }
                 }
             }
             setIsCreateOpen(false);
-            refresh();
+            await refresh();
         } catch (e) {
             console.error("Save Error", e);
         } finally {

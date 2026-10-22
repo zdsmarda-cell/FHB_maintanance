@@ -69,8 +69,8 @@ const fetchWithRetry = async (url: string, options: RequestInit = {}) => {
         headers['Authorization'] = `Bearer ${token}`;
     }
 
-    // 2. Initial Request
-    let res = await fetch(url, { ...options, headers });
+    // 2. Initial Request (disable browser HTTP cache to prevent stale 304 responses)
+    let res = await fetch(url, { ...options, cache: 'no-store', headers });
 
     // 3. Check for 403 (Forbidden) or 401 (Unauthorized) indicating token expiration
     if (res.status === 403 || res.status === 401) {
@@ -90,7 +90,7 @@ const fetchWithRetry = async (url: string, options: RequestInit = {}) => {
             if (newToken) {
                 // Retry the original request with the new token
                 headers['Authorization'] = `Bearer ${newToken}`;
-                res = await fetch(url, { ...options, headers });
+                res = await fetch(url, { ...options, cache: 'no-store', headers });
             }
         }
     }

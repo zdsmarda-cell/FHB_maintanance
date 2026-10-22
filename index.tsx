@@ -12,6 +12,7 @@ import { SettingsPage } from './pages/admin/SettingsPage';
 import { EmailsPage } from './pages/admin/EmailsPage';
 import { PushNotificationsPage } from './pages/admin/PushNotificationsPage';
 import { ProjectsPage } from './pages/admin/ProjectsPage'; // NEW
+import { BudgetPage } from './pages/admin/BudgetPage';
 import { AssetsPage } from './pages/Assets';
 import { RequestsPage } from './pages/RequestsPage';
 import { MaintenancePage } from './pages/MaintenancePage';
@@ -586,6 +587,7 @@ const App = () => {
       case 'emails': return <EmailsPage />;
       case 'push_notifications': return <PushNotificationsPage />;
       case 'projects': return <ProjectsPage onNavigate={handleNavigate} />; // NEW
+      case 'budget': return user.role === 'admin' ? <BudgetPage user={user} onNavigate={handleNavigate} /> : <Dashboard user={user} onNavigate={handleNavigate} />;
       default: return <Dashboard user={user} onNavigate={handleNavigate} />;
     }
   };
