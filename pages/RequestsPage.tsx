@@ -14,7 +14,7 @@ import { CancelModal } from '../components/requests/modals/CancelModal';
 import { ApprovalModal } from '../components/requests/modals/ApprovalModal';
 import { StatusModal } from '../components/requests/modals/StatusModal';
 import { generateWorkListPDF } from '../lib/pdf';
-import { getLocalized, prepareMultilingual } from '../lib/helpers';
+import { getLocalized, prepareMultilingual, getTechIds } from '../lib/helpers';
 
 interface RequestsPageProps {
     user: User;
@@ -379,13 +379,15 @@ export const RequestsPage = ({ user, initialFilters }: RequestsPageProps) => {
         if (req.locationId) {
             locationIds.push(req.locationId);
         } else {
-            const tech = technologies.find(t => t.id === req.techId);
-            const techWorkplaceIds = tech?.workplaceIds || [];
+            const reqTechs = getTechIds(req).map(id => technologies.find(t => t.id === id)).filter(Boolean) as Technology[];
+            const techWorkplaceIds = reqTechs.flatMap(t => t.workplaceIds || []);
             
-            // Get all location IDs associated with this technology
-            locationIds = techWorkplaceIds
-                .map(wpId => workplaces.find(w => w.id === wpId)?.locationId)
-                .filter((id): id is string => !!id); // Filter undefined
+            // Get all location IDs associated with these technologies
+            locationIds = Array.from(new Set(
+                techWorkplaceIds
+                    .map(wpId => workplaces.find(w => w.id === wpId)?.locationId)
+                    .filter((id): id is string => !!id)
+            ));
         }
         
         // CRITICAL FIX: Use the fresh user data from the 'users' state array (loaded from API)
@@ -505,7 +507,8 @@ export const RequestsPage = ({ user, initialFilters }: RequestsPageProps) => {
         const result = requests.filter(r => {
             if (fTitle && !getLocalized(r.title, lang).toLowerCase().includes(fTitle.toLowerCase())) return false;
             
-            const tech = technologies.find(t => t.id === r.techId);
+            const rTechIds = getTechIds(r);
+            const reqTechs = rTechIds.map(id => technologies.find(t => t.id === id)).filter(Boolean) as Technology[];
             
             let reqLocIds: string[] = [];
             let reqWpIds: string[] = [];
@@ -513,16 +516,17 @@ export const RequestsPage = ({ user, initialFilters }: RequestsPageProps) => {
             if (r.locationId) reqLocIds.push(r.locationId);
             if (r.workplaceId) reqWpIds.push(r.workplaceId);
 
-            if (reqLocIds.length === 0 && tech) {
-                const techWpIds = tech.workplaceIds || [];
-                reqWpIds = techWpIds;
-                reqLocIds = techWpIds.map(wpId => workplaces.find(w => w.id === wpId)?.locationId).filter(Boolean) as string[];
+            if (reqTechs.length > 0) {
+                const techWpIds = reqTechs.flatMap(t => t.workplaceIds || []);
+                reqWpIds = Array.from(new Set([...reqWpIds, ...techWpIds]));
+                const techLocIds = techWpIds.map(wpId => workplaces.find(w => w.id === wpId)?.locationId).filter(Boolean) as string[];
+                reqLocIds = Array.from(new Set([...reqLocIds, ...techLocIds]));
             }
 
             if (fLocationIds.length > 0 && !reqLocIds.some(locId => fLocationIds.includes(locId))) return false;
             if (fWorkplaceIds.length > 0 && !reqWpIds.some(wpId => fWorkplaceIds.includes(wpId))) return false;
             
-            if (fTechIds.length > 0 && !fTechIds.includes(r.techId)) return false;
+            if (fTechIds.length > 0 && !rTechIds.some(id => fTechIds.includes(id))) return false;
             
             // Resolution Date Filter Logic
             const rDateLocal = getLocalDateString(r.plannedResolutionDate);
@@ -607,8 +611,8 @@ export const RequestsPage = ({ user, initialFilters }: RequestsPageProps) => {
                         valB = getLocalized(b.title, lang).toLowerCase();
                         break;
                     case 'techId': // Sort by Tech Name
-                        valA = getLocalized(technologies.find(t => t.id === a.techId)?.name, lang).toLowerCase() || '';
-                        valB = getLocalized(technologies.find(t => t.id === b.techId)?.name, lang).toLowerCase() || '';
+                        valA = getTechIds(a).map(id => getLocalized(technologies.find(t => t.id === id)?.name, lang)).filter(Boolean).join(', ').toLowerCase();
+                        valB = getTechIds(b).map(id => getLocalized(technologies.find(t => t.id === id)?.name, lang)).filter(Boolean).join(', ').toLowerCase();
                         break;
                     case 'plannedResolutionDate':
                         valA = a.plannedResolutionDate ? new Date(a.plannedResolutionDate).getTime() : 0;

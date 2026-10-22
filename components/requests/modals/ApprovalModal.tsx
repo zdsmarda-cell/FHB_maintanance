@@ -2,6 +2,7 @@ import React from 'react';
 import { Modal } from '../../Shared';
 import { CheckCircle2, XCircle, AlertTriangle } from 'lucide-react';
 import { useI18n } from '../../../lib/i18n';
+import { getLocalized, getTechIds } from '../../../lib/helpers';
 
 interface ApprovalModalProps {
     request: any;
@@ -12,10 +13,14 @@ interface ApprovalModalProps {
 }
 
 export const ApprovalModal = ({ request, technologies, hasSufficientLimit, onClose, onApprove }: ApprovalModalProps) => {
-    const { t } = useI18n();
+    const { t, lang } = useI18n();
     if (!request) return null;
 
-    const techName = technologies.find(t => t.id === request.techId)?.name;
+    const techName = getTechIds(request)
+        .map(id => technologies.find(t => t.id === id))
+        .filter(Boolean)
+        .map(tech => getLocalized(tech.name, lang))
+        .join(', ');
 
     return (
         <Modal title={t('headers.change_approval')} onClose={onClose}>

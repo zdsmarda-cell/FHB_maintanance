@@ -7,29 +7,44 @@ import { sendPushToUser } from '../push.js'; // Import Push Helper
 const router = express.Router();
 
 // Helper to map DB columns to Frontend Model
-const mapToModel = (r) => ({
-    id: r.id,
-    techId: r.tech_id,
-    locationId: r.location_id,
-    workplaceId: r.workplace_id,
-    maintenanceId: r.maintenance_id,
-    projectId: r.project_id, // NEW
-    title: r.title,
-    authorId: r.author_id,
-    solverId: r.solver_id,
-    assignedSupplierId: r.assigned_supplier_id,
-    description: r.description,
-    priority: r.priority,
-    state: r.state,
-    plannedResolutionDate: r.planned_resolution_date ? (r.planned_resolution_date instanceof Date ? new Date(r.planned_resolution_date.getTime() - r.planned_resolution_date.getTimezoneOffset() * 60000).toISOString().split('T')[0] : String(r.planned_resolution_date).split('T')[0]) : null,
-    estimatedCost: r.estimated_cost,
-    estimatedTime: r.estimated_time,
-    photoUrls: typeof r.photo_urls === 'string' ? JSON.parse(r.photo_urls || '[]') : (r.photo_urls || []),
-    isApproved: !!r.is_approved,
-    cancellationReason: r.cancellation_reason,
-    history: typeof r.history === 'string' ? JSON.parse(r.history || '[]') : (r.history || []),
-    createdDate: r.created_date
-});
+const mapToModel = (r) => {
+    let techIds = [];
+    if (Array.isArray(r.tech_ids)) {
+        techIds = r.tech_ids.filter(Boolean);
+    } else if (typeof r.tech_ids === 'string' && r.tech_ids.trim().startsWith('[')) {
+        try {
+            const parsed = JSON.parse(r.tech_ids);
+            if (Array.isArray(parsed)) techIds = parsed.filter(Boolean);
+        } catch (e) {}
+    }
+    if (techIds.length === 0 && r.tech_id) {
+        techIds = [r.tech_id];
+    }
+    return {
+        id: r.id,
+        techId: r.tech_id || techIds[0] || '',
+        techIds,
+        locationId: r.location_id,
+        workplaceId: r.workplace_id,
+        maintenanceId: r.maintenance_id,
+        projectId: r.project_id, // NEW
+        title: r.title,
+        authorId: r.author_id,
+        solverId: r.solver_id,
+        assignedSupplierId: r.assigned_supplier_id,
+        description: r.description,
+        priority: r.priority,
+        state: r.state,
+        plannedResolutionDate: r.planned_resolution_date ? (r.planned_resolution_date instanceof Date ? new Date(r.planned_resolution_date.getTime() - r.planned_resolution_date.getTimezoneOffset() * 60000).toISOString().split('T')[0] : String(r.planned_resolution_date).split('T')[0]) : null,
+        estimatedCost: r.estimated_cost,
+        estimatedTime: r.estimated_time,
+        photoUrls: typeof r.photo_urls === 'string' ? JSON.parse(r.photo_urls || '[]') : (r.photo_urls || []),
+        isApproved: !!r.is_approved,
+        cancellationReason: r.cancellation_reason,
+        history: typeof r.history === 'string' ? JSON.parse(r.history || '[]') : (r.history || []),
+        createdDate: r.created_date
+    };
+};
 
 // Robust Helper to parse localized string
 const getLocalized = (data, lang) => {
@@ -76,8 +91,11 @@ router.get('/', async (req, res) => {
 });
 
 router.post('/', async (req, res) => {
-  const { techId, locationId, workplaceId, authorId, description, priority, title, estimatedCost, estimatedTime, photoUrls, assignedSupplierId, plannedResolutionDate, projectId } = req.body;
+  const { techId, techIds, locationId, workplaceId, authorId, description, priority, title, estimatedCost, estimatedTime, photoUrls, assignedSupplierId, plannedResolutionDate, projectId } = req.body;
   
+  const normalizedTechIds = Array.isArray(techIds) && techIds.length > 0 ? techIds.filter(Boolean) : (techId ? [techId] : []);
+  const primaryTechId = normalizedTechIds[0] || techId || null;
+
   // Logic for assigning solver: Frontend might send solverId if user selected it, or we rely on 'assigned' logic
   // Typically frontend sends solverId if selecting 'Assign to me' or specific user.
   // For safety, let's look at the body for solverId, if not present it remains null (state 'new')
@@ -102,11 +120,11 @@ router.post('/', async (req, res) => {
 
     const [result] = await pool.execute(
       `INSERT INTO requests (
-        id, tech_id, location_id, workplace_id, author_id, description, priority, title, is_approved, history,
+        id, tech_id, tech_ids, location_id, workplace_id, author_id, description, priority, title, is_approved, history,
         estimated_cost, estimated_time, photo_urls, assigned_supplier_id, planned_resolution_date, state, solver_id, project_id
-      ) VALUES (UUID(), ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      ) VALUES (UUID(), ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       [
-        techId || null, locationId || null, workplaceId || null, authorId, description, priority, titleToSave, false, JSON.stringify(history),
+        primaryTechId, JSON.stringify(normalizedTechIds), locationId || null, workplaceId || null, authorId, description, priority, titleToSave, false, JSON.stringify(history),
         estimatedCost || 0, estimatedTime || 0, JSON.stringify(photoUrls || []), assignedSupplierId, cleanPlannedDate, state, solverId, projectId || null
       ]
     );
@@ -117,10 +135,10 @@ router.post('/', async (req, res) => {
     const [newRequest] = await pool.query('SELECT * FROM requests WHERE author_id = ? ORDER BY created_date DESC LIMIT 1', [authorId]);
     
     let techName = '';
-    if (techId) {
-        // Fetch Tech Name for Email
-        const [techRows] = await pool.query('SELECT name FROM technologies WHERE id = ?', [techId]);
-        techName = techRows[0]?.name || '';
+    if (normalizedTechIds.length > 0) {
+        const placeholders = normalizedTechIds.map(() => '?').join(',');
+        const [techRows] = await pool.query(`SELECT name FROM technologies WHERE id IN (${placeholders})`, normalizedTechIds);
+        techName = techRows.map(r => r.name).join(', ') || '';
     } else {
         techName = 'Obecný požadavek (Bez stroje)';
     }
@@ -199,6 +217,7 @@ router.put('/:id', async (req, res) => {
         const values = [];
 
         if (body.techId !== undefined) { updates.push('tech_id = ?'); values.push(body.techId || null); }
+        if (body.techIds !== undefined) { updates.push('tech_ids = ?'); values.push(JSON.stringify(Array.isArray(body.techIds) ? body.techIds : [])); }
         if (body.locationId !== undefined) { updates.push('location_id = ?'); values.push(body.locationId || null); }
         if (body.workplaceId !== undefined) { updates.push('workplace_id = ?'); values.push(body.workplaceId || null); }
         if (body.title !== undefined) { 

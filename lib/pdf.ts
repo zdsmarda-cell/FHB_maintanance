@@ -2,7 +2,7 @@
 import jsPDF from 'jspdf';
 import autoTable from 'jspdf-autotable';
 import { Request, User, Technology, Supplier } from './types';
-import { getLocalized } from './helpers';
+import { getLocalized, getTechIds } from './helpers';
 
 // Helper to load fonts for diacritics support
 const loadFonts = async (doc: jsPDF) => {
@@ -124,8 +124,11 @@ export const generateWorkListPDF = async (
 
     // Helper to generate Row Data
     const generateRow = (r: Request) => {
-        const tech = technologies.find(t => t.id === r.techId);
-        const techName = getLocalized(tech?.name, lang) || 'Neznámá';
+        const reqTechs = getTechIds(r).map(id => technologies.find(t => t.id === id)).filter(Boolean) as Technology[];
+        const tech = reqTechs[0];
+        const techCellText = reqTechs.length > 0
+            ? reqTechs.map(tItem => getLocalized(tItem.name, lang) + (tItem.serialNumber ? ` (S.N.: ${tItem.serialNumber})` : '')).join('\n')
+            : 'Neznámá';
         
         let supplierName = t('form.internal_solution');
         if (r.assignedSupplierId === 'internal') {
@@ -143,11 +146,12 @@ export const generateWorkListPDF = async (
         const cost = formatCurrency(r.estimatedCost);
         const plannedDate = formatDateCZ(r.plannedResolutionDate);
         const createdDate = formatDateCZ(r.createdDate);
+        const titleWithTechs = getLocalized(r.title, lang) + (reqTechs.length > 1 ? '\n' + reqTechs.map(tItem => `• ${getLocalized(tItem.name, lang)}`).join('\n') : '');
 
         return [
             createdDate + '\n' + authorName,
-            { content: getLocalized(r.title, lang), styles: { fontStyle: 'bold' } },
-            techName + (tech?.serialNumber ? `\n(S.N.: ${tech.serialNumber})` : ''),
+            { content: titleWithTechs, styles: { fontStyle: 'bold' } },
+            techCellText,
             { content: getLocalized(r.description, lang) || '', styles: { cellWidth: 50 } }, 
             solverName,
             plannedDate,

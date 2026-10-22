@@ -31,6 +31,32 @@ export const getLocalized = (data: any, lang: string): string => {
     return String(parsed);
 };
 
+// Helper to normalize techId / techIds into an array of unique non-empty technology IDs
+export const getTechIds = (item: { techId?: string; techIds?: string[] | string } | null | undefined): string[] => {
+    if (!item) return [];
+    if (Array.isArray(item.techIds) && item.techIds.length > 0) {
+        return Array.from(new Set(item.techIds.filter(Boolean)));
+    }
+    if (typeof item.techIds === 'string' && item.techIds.trim().startsWith('[')) {
+        try {
+            const parsed = JSON.parse(item.techIds);
+            if (Array.isArray(parsed) && parsed.length > 0) {
+                return Array.from(new Set(parsed.filter(Boolean)));
+            }
+        } catch (e) {}
+    }
+    if (item.techId) {
+        if (typeof item.techId === 'string' && item.techId.trim().startsWith('[')) {
+            try {
+                const parsed = JSON.parse(item.techId);
+                if (Array.isArray(parsed)) return Array.from(new Set(parsed.filter(Boolean)));
+            } catch (e) {}
+        }
+        return [item.techId];
+    }
+    return [];
+};
+
 // Shared Logic for calculating Next Run Date
 // Ensures Dashboard and Maintenance Page show the exact same date
 export const calculateNextMaintenanceDate = (m: Maintenance): Date | null => {

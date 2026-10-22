@@ -2,7 +2,7 @@
 import React, { useEffect, useState } from 'react';
 import { db, api, isProductionDomain } from '../lib/db';
 import { useI18n } from '../lib/i18n';
-import { calculateNextMaintenanceDate, getLocalized } from '../lib/helpers';
+import { calculateNextMaintenanceDate, getLocalized, getTechIds } from '../lib/helpers';
 import { AlertCircle, CheckCircle, Clock, List, Calendar, Wrench, Inbox, FileCheck, Loader, ArrowRight, AlertTriangle, Euro, UserPlus, Eye, Image as ImageIcon } from 'lucide-react';
 import { User, Maintenance, Request, Technology, Supplier } from '../lib/types';
 import { Modal } from '../components/Shared';
@@ -325,7 +325,7 @@ export const Dashboard: React.FC<DashboardProps> = ({ user, onNavigate }) => {
                       </thead>
                       <tbody className="divide-y divide-red-100">
                           {urgentRequests.map(r => {
-                              const tech = techs.find(t => t.id === r.techId);
+                              const reqTechs = getTechIds(r).map(id => techs.find(t => t.id === id)).filter(Boolean) as Technology[];
                               const solver = users.find(u => u.id === r.solverId);
                               const supplier = r.assignedSupplierId && r.assignedSupplierId !== 'internal' 
                                   ? suppliers.find(s => s.id === r.assignedSupplierId) 
@@ -342,8 +342,25 @@ export const Dashboard: React.FC<DashboardProps> = ({ user, onNavigate }) => {
                                               </button>
                                           )}
                                       </td>
-                                      <td className="px-4 py-3 font-bold text-slate-800">{getLocalized(r.title, lang)}</td>
-                                      <td className="px-4 py-3 text-slate-600 text-xs">{tech ? getLocalized(tech.name, lang) : '-'}</td>
+                                      <td className="px-4 py-3 font-bold text-slate-800">
+                                          <div>{getLocalized(r.title, lang)}</div>
+                                          {(reqTechs.length > 1 || (r.maintenanceId && reqTechs.length > 0)) && (
+                                              <div className="mt-1 space-y-0.5 text-xs font-normal text-slate-500">
+                                                  {reqTechs.map(tech => (
+                                                      <div key={tech.id}>• {getLocalized(tech.name, lang)}</div>
+                                                  ))}
+                                              </div>
+                                          )}
+                                      </td>
+                                      <td className="px-4 py-3 text-slate-600 text-xs">
+                                          {reqTechs.length > 0 ? (
+                                              <div className="space-y-0.5">
+                                                  {reqTechs.map(tech => (
+                                                      <div key={tech.id}>{getLocalized(tech.name, lang)}</div>
+                                                  ))}
+                                              </div>
+                                          ) : '-'}
+                                      </td>
                                       <td className="px-4 py-3 text-slate-500 text-xs whitespace-nowrap">
                                           {new Date(r.createdDate).toLocaleDateString()}
                                       </td>
@@ -426,15 +443,31 @@ export const Dashboard: React.FC<DashboardProps> = ({ user, onNavigate }) => {
                             <tr><td colSpan={6} className="p-6 text-center text-slate-400">Žádná naplánovaná údržba</td></tr>
                         ) : (
                             upcomingMaintenance.map(m => {
-                                const tech = techs.find(t => t.id === m.techId);
+                                const maintTechs = getTechIds(m).map(id => techs.find(t => t.id === id)).filter(Boolean) as Technology[];
                                 const supplier = suppliers.find(s => s.id === m.supplierId);
                                 const responsibleNames = m.responsiblePersonIds
                                     ?.map(id => users.find(u => u.id === id)?.name).filter(Boolean).join(', ');
 
                                 return (
                                     <tr key={m.id} className="border-b last:border-0 hover:bg-slate-50 cursor-pointer" onClick={() => setSelectedMaintenance(m)}>
-                                        <td className="px-4 py-3 font-medium text-slate-700">{tech ? getLocalized(tech.name, lang) : 'Neznámá'}</td>
-                                        <td className="px-4 py-3 font-mono text-xs text-slate-500">{tech?.serialNumber || '-'}</td>
+                                        <td className="px-4 py-3 font-medium text-slate-700">
+                                            {maintTechs.length > 0 ? (
+                                                <div className="space-y-0.5">
+                                                    {maintTechs.map(tech => (
+                                                        <div key={tech.id}>{getLocalized(tech.name, lang)}</div>
+                                                    ))}
+                                                </div>
+                                            ) : 'Neznámá'}
+                                        </td>
+                                        <td className="px-4 py-3 font-mono text-xs text-slate-500">
+                                            {maintTechs.length > 0 ? (
+                                                <div className="space-y-0.5">
+                                                    {maintTechs.map(tech => (
+                                                        <div key={tech.id}>{tech.serialNumber || '-'}</div>
+                                                    ))}
+                                                </div>
+                                            ) : '-'}
+                                        </td>
                                         <td className="px-4 py-3">{m.interval} {t('common.days')}</td>
                                         <td className="px-4 py-3 text-slate-800 font-medium">
                                             {m.nextDateObj ? m.nextDateObj.toLocaleDateString() : '-'}
@@ -479,10 +512,13 @@ export const Dashboard: React.FC<DashboardProps> = ({ user, onNavigate }) => {
               <div className="space-y-4">
                   <div className="flex justify-between items-start">
                       <div>
-                          <h3 className="text-lg font-bold text-slate-800">{selectedMaintenance.title}</h3>
-                          <p className="text-sm text-slate-500">
-                              {getLocalized(techs.find(t => t.id === selectedMaintenance.techId)?.name, lang)}
-                          </p>
+                          <h3 className="text-lg font-bold text-slate-800">{getLocalized(selectedMaintenance.title, lang)}</h3>
+                          <div className="text-sm text-slate-500 space-y-0.5 mt-1">
+                              {getTechIds(selectedMaintenance).map(id => {
+                                  const tech = techs.find(t => t.id === id);
+                                  return tech ? <div key={id}>{getLocalized(tech.name, lang)}</div> : null;
+                              })}
+                          </div>
                       </div>
                       <span className={`px-2 py-1 rounded text-xs font-bold ${selectedMaintenance.isActive ? 'bg-green-100 text-green-800' : 'bg-slate-100 text-slate-500'}`}>
                           {selectedMaintenance.isActive ? t('status.active') : t('status.done')}

@@ -187,12 +187,25 @@ const generateMaintenanceRequests = async () => {
                 const requestId = crypto.randomUUID();
                 const templatePrice = template.price !== null && template.price !== undefined ? Number(template.price) : 0;
 
-                // Create Request
-                // Note: The planned_resolution_date corresponds to targetDateStr which is usually TODAY
+                let techIds = [];
+                if (Array.isArray(template.tech_ids)) {
+                    techIds = template.tech_ids.filter(Boolean);
+                } else if (typeof template.tech_ids === 'string' && template.tech_ids.trim().startsWith('[')) {
+                    try {
+                        const parsed = JSON.parse(template.tech_ids);
+                        if (Array.isArray(parsed)) techIds = parsed.filter(Boolean);
+                    } catch (e) {}
+                }
+                if (techIds.length === 0 && template.tech_id) {
+                    techIds = [template.tech_id];
+                }
+                const primaryTechId = techIds[0] || template.tech_id || null;
+
+                // Create Request (1 request per maintenance plan)
                 await pool.execute(
-                    `INSERT INTO requests (id, tech_id, maintenance_id, title, author_id, solver_id, description, priority, state, planned_resolution_date, estimated_time, estimated_cost) 
-                     VALUES (?, ?, ?, ?, ?, ?, ?, 'priority', ?, ?, ?, ?)`,
-                    [requestId, template.tech_id, template.id, template.title, authorId, solverId, template.description, state, targetDateStr, template.estimated_time || null, templatePrice]
+                    `INSERT INTO requests (id, tech_id, tech_ids, location_id, maintenance_id, title, author_id, solver_id, description, priority, state, planned_resolution_date, estimated_time, estimated_cost) 
+                     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'priority', ?, ?, ?, ?)`,
+                    [requestId, primaryTechId, JSON.stringify(techIds), template.location_id || null, template.id, template.title, authorId, solverId, template.description, state, targetDateStr, template.estimated_time || null, templatePrice]
                 );
 
                 // Update Success State
@@ -203,6 +216,16 @@ const generateMaintenanceRequests = async () => {
                 
                 // IMPORTANT: Move the maintenance pointer to the generated date
                 await pool.execute('UPDATE maintenances SET last_generated_at = ? WHERE id = ?', [targetDateStr, template.id]);
+
+                // Resolve all technology names for email
+                let techNamesStr = template.tech_name || '';
+                if (techIds.length > 1) {
+                    const placeholders = techIds.map(() => '?').join(',');
+                    const [techRows] = await pool.query(`SELECT name FROM technologies WHERE id IN (${placeholders})`, techIds);
+                    if (techRows.length > 0) {
+                        techNamesStr = techRows.map(r => r.name).join(', ');
+                    }
+                }
 
                 // Send Emails
                 const recipients = new Map(); // email -> language
@@ -223,7 +246,7 @@ const generateMaintenanceRequests = async () => {
                     const emailData = {
                         title: template.title,
                         description: template.description,
-                        techName: template.tech_name,
+                        techName: techNamesStr,
                         date: targetDateStr
                     };
                     const { subject, body } = getMaintenanceEmail(lang, emailData);

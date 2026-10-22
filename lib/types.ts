@@ -99,6 +99,8 @@ export interface Technology {
 export interface Maintenance {
   id: string;
   techId: string;
+  techIds?: string[]; // Multiple technologies for group maintenance
+  locationId?: string; // Parent warehouse/location for group maintenance
   title: string;
   supplierId: string;
   responsiblePersonIds: string[]; 
@@ -149,6 +151,7 @@ export interface RequestHistoryEntry {
 export interface Request {
   id: string;
   techId: string;
+  techIds?: string[]; // Multiple technologies when generated from group maintenance
   locationId?: string;
   workplaceId?: string;
   maintenanceId?: string; // Link back to template if generated

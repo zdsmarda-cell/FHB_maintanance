@@ -371,6 +371,16 @@ const migrations = [
         up: [
             `ALTER TABLE maintenances ADD COLUMN IF NOT EXISTS price DECIMAL(10, 2) DEFAULT 0`
         ]
+    },
+    {
+        name: '024_add_tech_ids_to_maintenances_and_requests',
+        up: [
+            `ALTER TABLE maintenances ADD COLUMN IF NOT EXISTS tech_ids JSON`,
+            `ALTER TABLE maintenances ADD COLUMN IF NOT EXISTS location_id VARCHAR(255)`,
+            `ALTER TABLE requests ADD COLUMN IF NOT EXISTS tech_ids JSON`,
+            `UPDATE maintenances SET tech_ids = JSON_ARRAY(tech_id) WHERE tech_ids IS NULL AND tech_id IS NOT NULL`,
+            `UPDATE requests SET tech_ids = JSON_ARRAY(tech_id) WHERE tech_ids IS NULL AND tech_id IS NOT NULL`
+        ]
     }
 ];
 

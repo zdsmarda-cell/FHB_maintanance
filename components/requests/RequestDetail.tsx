@@ -4,7 +4,7 @@ import { db } from '../../lib/db';
 import { useI18n } from '../../lib/i18n';
 import { Request, User, Technology } from '../../lib/types';
 import { ChevronLeft, CheckCircle2, Clock, Euro, XCircle, MessageSquare, History as HistoryIcon, Loader, ArrowLeftRight } from 'lucide-react';
-import { getLocalized, prepareMultilingual } from '../../lib/helpers';
+import { getLocalized, prepareMultilingual, getTechIds } from '../../lib/helpers';
 
 interface RequestDetailProps {
     request: Request;
@@ -207,14 +207,24 @@ export const RequestDetail = ({
                             </div>
                             <div>
                                 <span className="block text-slate-500 text-xs">{t('form.technology')}</span>
-                                <span className="font-medium">
-                                    {request.techId ? getLocalized(technologies.find(t => t.id === request.techId)?.name, lang) : '-'}
-                                </span>
-                                {request.techId && technologies.find(t => t.id === request.techId)?.serialNumber && (
-                                    <span className="block text-slate-500 text-xs mt-0.5">
-                                        SN: {technologies.find(t => t.id === request.techId)?.serialNumber}
-                                    </span>
-                                )}
+                                {(() => {
+                                    const reqTechs = getTechIds(request).map(id => technologies.find(t => t.id === id)).filter(Boolean) as Technology[];
+                                    if (reqTechs.length === 0) return <span className="font-medium">-</span>;
+                                    return (
+                                        <div className="space-y-1.5 mt-1">
+                                            {reqTechs.map(tech => (
+                                                <div key={tech.id}>
+                                                    <span className="font-medium block">{getLocalized(tech.name, lang)}</span>
+                                                    {tech.serialNumber && (
+                                                        <span className="block text-slate-500 text-xs">
+                                                            SN: {tech.serialNumber}
+                                                        </span>
+                                                    )}
+                                                </div>
+                                            ))}
+                                        </div>
+                                    );
+                                })()}
                             </div>
                             <div>
                                 <span className="block text-slate-500 text-xs">{t('label.author')}</span>

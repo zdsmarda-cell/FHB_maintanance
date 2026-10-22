@@ -2,7 +2,7 @@
 import React from 'react';
 import { useI18n } from '../../lib/i18n';
 import { Request, User, Technology, Supplier, Workplace, Project } from '../../lib/types';
-import { getLocalized } from '../../lib/helpers';
+import { getLocalized, getTechIds } from '../../lib/helpers';
 import { MultiSelect, Pagination } from '../Shared';
 import { Search, CheckCircle, Clock, Euro, X, Eye, Edit, Ban, UserPlus, ArrowUp, ArrowDown, ArrowUpDown } from 'lucide-react';
 import { SortConfig } from '../../pages/RequestsPage'; 
@@ -232,7 +232,7 @@ export const RequestsTable = ({
                             <tr><td colSpan={10} className="p-8 text-center text-slate-400">Žádné požadavky</td></tr>
                         ) : (
                             paginatedRequests.map(req => {
-                                const tech = technologies.find(t => t.id === req.techId);
+                                const reqTechs = getTechIds(req).map(id => technologies.find(t => t.id === id)).filter(Boolean) as Technology[];
                                 const solver = users.find(u => u.id === req.solverId);
                                 const author = users.find(u => u.id === req.authorId);
                                 const isUrgent = req.priority === 'urgent';
@@ -258,10 +258,27 @@ export const RequestsTable = ({
                                             )}
                                         </td>
                                         <td className="px-4 py-3 font-medium text-slate-800">
-                                            {isUrgent && <span className="inline-block w-2 h-2 rounded-full bg-red-500 mr-2" title={t('prio.urgent')}></span>}
-                                            {getLocalized(req.title, lang)}
+                                            <div>
+                                                {isUrgent && <span className="inline-block w-2 h-2 rounded-full bg-red-500 mr-2" title={t('prio.urgent')}></span>}
+                                                {getLocalized(req.title, lang)}
+                                            </div>
+                                            {(reqTechs.length > 1 || (req.maintenanceId && reqTechs.length > 0)) && (
+                                                <div className="mt-1 space-y-0.5 text-xs font-normal text-slate-500">
+                                                    {reqTechs.map(tech => (
+                                                        <div key={tech.id}>• {getLocalized(tech.name, lang)}</div>
+                                                    ))}
+                                                </div>
+                                            )}
                                         </td>
-                                        <td className="px-4 py-3 text-slate-600">{tech ? getLocalized(tech.name, lang) : '-'}</td>
+                                        <td className="px-4 py-3 text-slate-600">
+                                            {reqTechs.length > 0 ? (
+                                                <div className="space-y-0.5">
+                                                    {reqTechs.map(tech => (
+                                                        <div key={tech.id}>{getLocalized(tech.name, lang)}</div>
+                                                    ))}
+                                                </div>
+                                            ) : '-'}
+                                        </td>
                                         <td className="px-4 py-3 text-slate-600 whitespace-nowrap">
                                             {req.plannedResolutionDate ? new Date(req.plannedResolutionDate + (req.plannedResolutionDate.includes('T') ? '' : 'T12:00:00Z')).toLocaleDateString() : '-'}
                                         </td>

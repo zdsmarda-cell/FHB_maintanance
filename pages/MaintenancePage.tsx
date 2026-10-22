@@ -2,7 +2,7 @@
 import React, { useState, useEffect } from 'react';
 import { db, api, isProductionDomain } from '../lib/db';
 import { useI18n } from '../lib/i18n';
-import { calculateNextMaintenanceDate, getLocalized } from '../lib/helpers';
+import { calculateNextMaintenanceDate, getLocalized, getTechIds } from '../lib/helpers';
 import { User, Maintenance, Technology, Supplier, Location, Workplace } from '../lib/types';
 import { Plus, Filter, ArrowLeft, Edit, Loader, X, Trash, Calendar, List, Zap, Clock, AlertTriangle, CheckCircle, ArrowUp, ArrowDown, ArrowUpDown, Euro } from 'lucide-react';
 import { Modal, ConfirmModal, MultiSelect } from '../components/Shared';
@@ -30,9 +30,10 @@ export const MaintenancePage = ({ user, onNavigate }: MaintenancePageProps) => {
     // Filter States
     const [filters, setFilters] = useState({
         techName: '',
-        serialNumber: '', // Added Serial Number filter
+        serialNumber: '',
         supplierId: '',
         responsiblePersonId: '',
+        groupType: 'all' as 'all' | 'multi' | 'single',
         locationIds: [] as string[],
         workplaceIds: [] as string[]
     });
@@ -53,11 +54,16 @@ export const MaintenancePage = ({ user, onNavigate }: MaintenancePageProps) => {
 
             if (isMock) {
                 const reqs = db.requests.list();
-                const maints = db.maintenances.list().map(m => ({
-                    ...m,
-                    price: m.price !== undefined && m.price !== null ? m.price : 0,
-                    generatedRequestCount: reqs.filter(r => r.maintenanceId === m.id && !['solved', 'cancelled'].includes(r.state)).length
-                }));
+                const maints = db.maintenances.list().map(m => {
+                    const mTechIds = getTechIds(m);
+                    return {
+                        ...m,
+                        techId: mTechIds[0] || m.techId || '',
+                        techIds: mTechIds,
+                        price: m.price !== undefined && m.price !== null ? m.price : 0,
+                        generatedRequestCount: reqs.filter(r => r.maintenanceId === m.id && !['solved', 'cancelled'].includes(r.state)).length
+                    };
+                });
                 setTemplates(maints);
                 setTechnologies(db.technologies.list());
                 setSuppliers(db.suppliers.list());
@@ -101,7 +107,7 @@ export const MaintenancePage = ({ user, onNavigate }: MaintenancePageProps) => {
                     const isMock = !isProductionDomain || (token && token.startsWith('mock-token-'));
                     
                     if (isMock) {
-                        setLogs([]); // Mock logs not implemented in basic FE state for now
+                        setLogs([]);
                     } else {
                         const data = await api.get(`/maintenance/${historyTemplate.id}/history`);
                         setLogs(data);
@@ -119,6 +125,7 @@ export const MaintenancePage = ({ user, onNavigate }: MaintenancePageProps) => {
             serialNumber: '',
             supplierId: '',
             responsiblePersonId: '',
+            groupType: 'all',
             locationIds: [],
             workplaceIds: []
         });
@@ -160,9 +167,12 @@ export const MaintenancePage = ({ user, onNavigate }: MaintenancePageProps) => {
             const isMock = !isProductionDomain || (token && token.startsWith('mock-token-'));
 
             if (isMock) {
-                // Mock implementation: just create request and update maintenance
+                const mTechIds = getTechIds(runNowTemplate);
+                // Create 1 single request for the entire maintenance plan containing all its techIds
                 const req = {
-                    techId: runNowTemplate.techId,
+                    techId: mTechIds[0] || runNowTemplate.techId,
+                    techIds: mTechIds,
+                    locationId: runNowTemplate.locationId,
                     maintenanceId: runNowTemplate.id,
                     title: runNowTemplate.title,
                     authorId: user.id,
@@ -190,36 +200,49 @@ export const MaintenancePage = ({ user, onNavigate }: MaintenancePageProps) => {
 
     // Filter Logic
     const filteredTemplates = templates.filter(m => {
+        const mTechIds = getTechIds(m);
+        const mTechs = mTechIds.map(id => technologies.find(t => t.id === id)).filter(Boolean) as Technology[];
+
         // Operator Restriction Logic
         if (user.role === 'operator') {
-            const tech = technologies.find(t => t.id === m.techId);
-            if (!tech) return false;
+            if (mTechs.length === 0) return false;
             
-            // Check if tech belongs to a workplace/location accessible by the operator
-            const techWorkplaceIds = tech.workplaceIds || [];
-            if (techWorkplaceIds.length === 0) return false;
-
-            const hasAccess = techWorkplaceIds.some(wpId => {
-                const workplace = workplaces.find(w => w.id === wpId);
-                if (!workplace) return false;
-                
-                return (user.assignedWorkplaceIds || []).includes(workplace.id) || 
-                       (user.assignedLocationIds || []).includes(workplace.locationId);
+            const hasAccess = mTechs.some(tech => {
+                const techWorkplaceIds = tech.workplaceIds || [];
+                return techWorkplaceIds.some(wpId => {
+                    const workplace = workplaces.find(w => w.id === wpId);
+                    if (!workplace) return false;
+                    return (user.assignedWorkplaceIds || []).includes(workplace.id) || 
+                           (user.assignedLocationIds || []).includes(workplace.locationId);
+                });
             });
             
             if (!hasAccess) return false;
         }
 
-        const tech = technologies.find(t => t.id === m.techId);
-        
         // --- FILTERS ---
-        if (filters.techName && !getLocalized(tech?.name, lang).toLowerCase().includes(filters.techName.toLowerCase())) return false;
-        if (filters.serialNumber && !tech?.serialNumber?.toLowerCase().includes(filters.serialNumber.toLowerCase())) return false;
+        if (filters.groupType === 'multi' && mTechIds.length <= 1) return false;
+        if (filters.groupType === 'single' && mTechIds.length > 1) return false;
+
+        if (filters.techName) {
+            const q = filters.techName.toLowerCase();
+            const matchesAnyTech = mTechs.some(tech => getLocalized(tech.name, lang).toLowerCase().includes(q));
+            const matchesTitle = (m.title || '').toLowerCase().includes(q);
+            if (!matchesAnyTech && !matchesTitle) return false;
+        }
+        if (filters.serialNumber) {
+            const q = filters.serialNumber.toLowerCase();
+            const matchesAnySn = mTechs.some(tech => tech.serialNumber?.toLowerCase().includes(q));
+            if (!matchesAnySn) return false;
+        }
         if (filters.supplierId && m.supplierId !== filters.supplierId) return false;
         if (filters.responsiblePersonId) { if (!m.responsiblePersonIds?.includes(filters.responsiblePersonId)) return false; }
         
-        const techWpIds = tech?.workplaceIds || [];
-        const techLocIds = techWpIds.map(wpId => workplaces.find(w => w.id === wpId)?.locationId).filter(Boolean) as string[];
+        const techWpIds = Array.from(new Set(mTechs.flatMap(tech => tech.workplaceIds || [])));
+        const techLocIds = Array.from(new Set([
+            ...(m.locationId ? [m.locationId] : []),
+            ...(techWpIds.map(wpId => workplaces.find(w => w.id === wpId)?.locationId).filter(Boolean) as string[])
+        ]));
 
         if (filters.locationIds.length > 0 && !techLocIds.some(locId => filters.locationIds.includes(locId))) return false;
         if (filters.workplaceIds.length > 0 && !techWpIds.some(wpId => filters.workplaceIds.includes(wpId))) return false;
@@ -235,15 +258,16 @@ export const MaintenancePage = ({ user, onNavigate }: MaintenancePageProps) => {
     const localizedWorkplaces = filteredWorkplaces.map(w => ({ id: w.id, name: getLocalized(w.name, lang) }));
 
     // --- SORTING STATE & LOGIC ---
+    type MaintSortKey = 'tech' | 'group' | 'interval' | 'nextRun' | 'price' | 'requests' | 'status';
     const [sortConfig, setSortConfig] = useState<{
-        key: 'tech' | 'interval' | 'nextRun' | 'price' | 'requests' | 'status';
+        key: MaintSortKey;
         direction: 'asc' | 'desc';
     }>({
         key: 'tech',
         direction: 'asc'
     });
 
-    const handleSort = (key: 'tech' | 'interval' | 'nextRun' | 'price' | 'requests' | 'status') => {
+    const handleSort = (key: MaintSortKey) => {
         setSortConfig(current => ({
             key,
             direction: current.key === key && current.direction === 'asc' ? 'desc' : 'asc'
@@ -253,11 +277,19 @@ export const MaintenancePage = ({ user, onNavigate }: MaintenancePageProps) => {
     const sortedTemplates = [...filteredTemplates].sort((a, b) => {
         let comp = 0;
         if (sortConfig.key === 'tech') {
-            const techA = technologies.find(t => t.id === a.techId);
-            const techB = technologies.find(t => t.id === b.techId);
-            const nameA = (getLocalized(techA?.name, lang) || a.title || '').toLowerCase();
-            const nameB = (getLocalized(techB?.name, lang) || b.title || '').toLowerCase();
-            comp = nameA.localeCompare(nameB);
+            const namesA = getTechIds(a)
+                .map(id => getLocalized(technologies.find(t => t.id === id)?.name, lang))
+                .filter(Boolean)
+                .join(', ')
+                .toLowerCase() || (a.title || '').toLowerCase();
+            const namesB = getTechIds(b)
+                .map(id => getLocalized(technologies.find(t => t.id === id)?.name, lang))
+                .filter(Boolean)
+                .join(', ')
+                .toLowerCase() || (b.title || '').toLowerCase();
+            comp = namesA.localeCompare(namesB);
+        } else if (sortConfig.key === 'group') {
+            comp = getTechIds(a).length - getTechIds(b).length;
         } else if (sortConfig.key === 'interval') {
             comp = (a.interval || 0) - (b.interval || 0);
         } else if (sortConfig.key === 'nextRun') {
@@ -280,7 +312,7 @@ export const MaintenancePage = ({ user, onNavigate }: MaintenancePageProps) => {
         align = 'left' 
     }: { 
         label: string; 
-        sortKey: 'tech' | 'interval' | 'nextRun' | 'price' | 'requests' | 'status'; 
+        sortKey: MaintSortKey; 
         align?: 'left' | 'center' | 'right';
     }) => {
         const isActive = sortConfig.key === sortKey;
@@ -324,9 +356,9 @@ export const MaintenancePage = ({ user, onNavigate }: MaintenancePageProps) => {
     
     // --- FORM STATES ---
     const [selectedLocId, setSelectedLocId] = useState('');
-    const [selectedWpId, setSelectedWpId] = useState('');
+    const [techRows, setTechRows] = useState<{ wpId: string; techId: string }[]>([{ wpId: '', techId: '' }]);
     const [maintForm, setMaintForm] = useState<Partial<Maintenance>>({
-        title: '', techId: '', supplierId: '', responsiblePersonIds: [],
+        title: '', techId: '', techIds: [], locationId: '', supplierId: '', responsiblePersonIds: [],
         description: '', interval: 30, allowedDays: [1,2,3,4,5], isActive: true, price: 0
     });
     const [errors, setErrors] = useState<Record<string, string>>({});
@@ -335,30 +367,44 @@ export const MaintenancePage = ({ user, onNavigate }: MaintenancePageProps) => {
     const openCreateModal = () => {
         setEditingId(null);
         setMaintForm({
-            title: '', techId: '', supplierId: '', responsiblePersonIds: [],
+            title: '', techId: '', techIds: [], locationId: '', supplierId: '', responsiblePersonIds: [],
             description: '', interval: 30, allowedDays: [1,2,3,4,5], isActive: true, price: 0
         });
-        setSelectedLocId(''); setSelectedWpId('');
+        setSelectedLocId('');
+        setTechRows([{ wpId: '', techId: '' }]);
         setErrors({});
         setIsCreateOpen(true);
     };
 
     const openEditModal = (m: Maintenance) => {
         setEditingId(m.id);
-        setMaintForm({
-            ...m,
-            price: m.price !== undefined && m.price !== null ? m.price : 0
-        });
-        // Pre-fill location/workplace selectors based on techId
-        const tech = technologies.find(t => t.id === m.techId);
-        if (tech && tech.workplaceIds && tech.workplaceIds.length > 0) {
-            // Pick first workplace for context
-            const wp = workplaces.find(w => w.id === tech.workplaceIds[0]);
-            if (wp) {
-                setSelectedWpId(wp.id);
-                setSelectedLocId(wp.locationId);
+        const mTechIds = getTechIds(m);
+        let locId = m.locationId || '';
+        if (!locId && mTechIds.length > 0) {
+            const firstTech = technologies.find(t => t.id === mTechIds[0]);
+            if (firstTech && firstTech.workplaceIds && firstTech.workplaceIds.length > 0) {
+                const wp = workplaces.find(w => w.id === firstTech.workplaceIds[0]);
+                if (wp) locId = wp.locationId;
             }
         }
+        setSelectedLocId(locId);
+
+        const initialRows = mTechIds.map(tId => {
+            const tech = technologies.find(t => t.id === tId);
+            const wpId = tech?.workplaceIds?.find(id => workplaces.find(w => w.id === id)?.locationId === locId) 
+                || tech?.workplaceIds?.[0] 
+                || '';
+            return { wpId, techId: tId };
+        });
+
+        setTechRows(initialRows.length > 0 ? initialRows : [{ wpId: '', techId: '' }]);
+        setMaintForm({
+            ...m,
+            techId: mTechIds[0] || m.techId || '',
+            techIds: mTechIds,
+            locationId: locId,
+            price: m.price !== undefined && m.price !== null ? m.price : 0
+        });
         setErrors({});
         setIsCreateOpen(true);
     };
@@ -366,7 +412,8 @@ export const MaintenancePage = ({ user, onNavigate }: MaintenancePageProps) => {
     // --- VALIDATION LOGIC ---
     const validate = () => {
         const newErrors: Record<string, string> = {};
-        if (!maintForm.techId) newErrors.techId = t('validation.required');
+        const selectedTechIds = Array.from(new Set(techRows.map(r => r.techId).filter(Boolean)));
+        if (selectedTechIds.length === 0) newErrors.techId = t('validation.required');
         if (!maintForm.title) newErrors.title = t('validation.required');
         if (!maintForm.interval || maintForm.interval < 1) newErrors.interval = t('validation.required');
         if (!maintForm.allowedDays || maintForm.allowedDays.length === 0) newErrors.allowedDays = t('validation.required');
@@ -381,25 +428,29 @@ export const MaintenancePage = ({ user, onNavigate }: MaintenancePageProps) => {
         try {
             const token = localStorage.getItem('auth_token');
             const isMock = !isProductionDomain || (token && token.startsWith('mock-token-'));
+            const selectedTechIds = Array.from(new Set(techRows.map(r => r.techId).filter(Boolean)));
 
-        const payload = {
-            ...maintForm,
-            price: maintForm.price !== undefined && maintForm.price !== null ? Number(maintForm.price) : 0
-        };
+            const payload = {
+                ...maintForm,
+                techId: selectedTechIds[0] || '',
+                techIds: selectedTechIds,
+                locationId: selectedLocId || maintForm.locationId || undefined,
+                price: maintForm.price !== undefined && maintForm.price !== null ? Number(maintForm.price) : 0
+            };
 
-        if (isMock) {
-            if (editingId) {
-                db.maintenances.update(editingId, payload);
+            if (isMock) {
+                if (editingId) {
+                    db.maintenances.update(editingId, payload);
+                } else {
+                    db.maintenances.add(payload as Omit<Maintenance, 'id'>);
+                }
             } else {
-                db.maintenances.add(payload as Omit<Maintenance, 'id'>);
+                if (editingId) {
+                    await api.put(`/maintenance/${editingId}`, payload);
+                } else {
+                    await api.post('/maintenance', payload);
+                }
             }
-        } else {
-            if (editingId) {
-                await api.put(`/maintenance/${editingId}`, payload);
-            } else {
-                await api.post('/maintenance', payload);
-            }
-        }
             setIsCreateOpen(false);
             refresh();
         } catch (e) {
@@ -413,7 +464,9 @@ export const MaintenancePage = ({ user, onNavigate }: MaintenancePageProps) => {
 
     // --- VIEW RENDER ---
     if (view === 'detail' && selectedTemplate) {
-        const tech = technologies.find(t => t.id === selectedTemplate.techId);
+        const mTechs = getTechIds(selectedTemplate)
+            .map(id => technologies.find(t => t.id === id))
+            .filter(Boolean) as Technology[];
         const supplier = suppliers.find(s => s.id === selectedTemplate.supplierId);
         const responsibleNames = selectedTemplate.responsiblePersonIds
             ?.map(id => users.find(u => u.id === id)?.name).filter(Boolean).join(', ');
@@ -435,8 +488,16 @@ export const MaintenancePage = ({ user, onNavigate }: MaintenancePageProps) => {
                             <div className="flex justify-between items-start mb-4">
                                 <div>
                                     <h2 className="text-2xl font-bold text-slate-800">{selectedTemplate.title}</h2>
-                                    <div className="text-slate-500 mt-1">{getLocalized(tech?.name, lang) || 'Neznámá technologie'}</div>
-                                    <div className="text-slate-500 text-sm mt-1">Sériové číslo: {tech?.serialNumber || '-'}</div>
+                                    <div className="mt-2 space-y-1.5">
+                                        {mTechs.length > 0 ? mTechs.map(tech => (
+                                            <div key={tech.id} className="text-slate-700 text-sm bg-slate-50 px-3 py-1.5 rounded border border-slate-100">
+                                                <span className="font-semibold">{getLocalized(tech.name, lang)}</span>
+                                                {tech.serialNumber && <span className="text-slate-500 ml-2 font-mono text-xs">({t('form.serial_number')}: {tech.serialNumber})</span>}
+                                            </div>
+                                        )) : (
+                                            <div className="text-slate-500">Neznámá technologie</div>
+                                        )}
+                                    </div>
                                 </div>
                                 {renderActiveBadge(selectedTemplate.isActive)}
                             </div>
@@ -503,7 +564,7 @@ export const MaintenancePage = ({ user, onNavigate }: MaintenancePageProps) => {
                         <span className="font-bold text-slate-700">{t('common.filter')}</span>
                         <button onClick={resetFilters} className="text-xs text-blue-600 hover:underline">Reset</button>
                     </div>
-                    <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-5 gap-3">
+                    <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-6 gap-3">
                         <div>
                             <label className="block text-xs text-slate-500 mb-1">Název technologie</label>
                             <input className="w-full p-1.5 border rounded" value={filters.techName} onChange={e => setFilters({...filters, techName: e.target.value})} />
@@ -521,6 +582,18 @@ export const MaintenancePage = ({ user, onNavigate }: MaintenancePageProps) => {
                                 {suppliers.map(s => <option key={s.id} value={s.id}>{getLocalized(s.name, lang)}</option>)}
                              </select>
                         </div>
+                        <div>
+                             <label className="block text-xs text-slate-500 mb-1">{t('col.group_maintenance')}</label>
+                             <select 
+                                className="w-full p-1.5 border rounded" 
+                                value={filters.groupType} 
+                                onChange={e => setFilters({...filters, groupType: e.target.value as 'all' | 'multi' | 'single'})}
+                             >
+                                <option value="all">{t('filter.group_all')}</option>
+                                <option value="multi">{t('filter.group_multi')}</option>
+                                <option value="single">{t('filter.group_single')}</option>
+                             </select>
+                        </div>
                     </div>
                 </div>
             )}
@@ -531,6 +604,37 @@ export const MaintenancePage = ({ user, onNavigate }: MaintenancePageProps) => {
                         <thead className="text-xs text-slate-500 uppercase bg-slate-50 border-b">
                             <tr>
                                 <SortableHeader label="Technologie" sortKey="tech" />
+                                <th className="px-4 py-3 whitespace-nowrap text-center">
+                                    <div className="flex flex-col items-center gap-1">
+                                        <button
+                                            type="button"
+                                            onClick={() => handleSort('group')}
+                                            className="inline-flex items-center gap-1.5 uppercase font-bold text-xs text-slate-500 hover:text-slate-800"
+                                            title={`Seřadit: ${t('col.group_maintenance')}`}
+                                        >
+                                            <span>{t('col.group_maintenance')}</span>
+                                            {sortConfig.key === 'group' ? (
+                                                sortConfig.direction === 'asc' ? (
+                                                    <ArrowUp className="w-3.5 h-3.5 text-blue-600 stroke-[2.5]" />
+                                                ) : (
+                                                    <ArrowDown className="w-3.5 h-3.5 text-blue-600 stroke-[2.5]" />
+                                                )
+                                            ) : (
+                                                <ArrowUpDown className="w-3.5 h-3.5 text-slate-400 opacity-60" />
+                                            )}
+                                        </button>
+                                        <select
+                                            className="text-[11px] normal-case font-normal border border-slate-200 rounded px-1.5 py-0.5 bg-white text-slate-700 cursor-pointer"
+                                            value={filters.groupType}
+                                            onClick={e => e.stopPropagation()}
+                                            onChange={e => setFilters({ ...filters, groupType: e.target.value as 'all' | 'multi' | 'single' })}
+                                        >
+                                            <option value="all">{t('filter.group_all')}</option>
+                                            <option value="multi">{t('filter.group_multi')}</option>
+                                            <option value="single">{t('filter.group_single')}</option>
+                                        </select>
+                                    </div>
+                                </th>
                                 <SortableHeader label={t('form.interval')} sortKey="interval" />
                                 <SortableHeader label="Generování" sortKey="nextRun" />
                                 <SortableHeader label={t('col.cost')} sortKey="price" align="right" />
@@ -541,22 +645,40 @@ export const MaintenancePage = ({ user, onNavigate }: MaintenancePageProps) => {
                         </thead>
                         <tbody>
                             {sortedTemplates.length === 0 ? (
-                                <tr><td colSpan={7} className="p-4 text-center text-slate-400">Žádné šablony údržby</td></tr>
+                                <tr><td colSpan={8} className="p-4 text-center text-slate-400">Žádné šablony údržby</td></tr>
                             ) : (
                                 sortedTemplates.map(m => {
-                                    const tech = technologies.find(t => t.id === m.techId);
-                                    const supplier = suppliers.find(s => s.id === m.supplierId);
-                                    const responsibleNames = m.responsiblePersonIds
-                                        ?.map(id => users.find(u => u.id === id)?.name).filter(Boolean).join(', ');
+                                    const mTechIds = getTechIds(m);
+                                    const mTechs = mTechIds.map(id => technologies.find(t => t.id === id)).filter(Boolean) as Technology[];
                                     const nextRun = calculateNextMaintenanceDate(m);
+                                    const isGroup = mTechIds.length > 1;
 
                                     return (
                                         <tr key={m.id} onClick={() => handleRowClick(m)} className="border-b hover:bg-slate-50 cursor-pointer group">
-                                            <td className="px-4 py-3 font-medium whitespace-nowrap">
-                                                <div>
-                                                    <div>{getLocalized(tech?.name, lang) || 'Neznámá technologie'}</div>
-                                                    {tech?.serialNumber && <div className="text-xs text-slate-500 font-mono">{tech.serialNumber}</div>}
+                                            <td className="px-4 py-3 font-medium">
+                                                <div className="space-y-1.5">
+                                                    {mTechs.length > 0 ? (
+                                                        mTechs.map(tech => (
+                                                            <div key={tech.id} className="leading-tight">
+                                                                <div className="text-slate-800">{getLocalized(tech.name, lang)}</div>
+                                                                {tech.serialNumber && <div className="text-xs text-slate-500 font-mono">{tech.serialNumber}</div>}
+                                                            </div>
+                                                        ))
+                                                    ) : (
+                                                        <div>Neznámá technologie</div>
+                                                    )}
                                                 </div>
+                                            </td>
+                                            <td className="px-4 py-3 whitespace-nowrap text-center">
+                                                {isGroup ? (
+                                                    <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium bg-indigo-100 text-indigo-800">
+                                                        {t('common.yes')} ({mTechIds.length})
+                                                    </span>
+                                                ) : (
+                                                    <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium bg-slate-100 text-slate-600">
+                                                        {t('common.no')} ({mTechIds.length || 1})
+                                                    </span>
+                                                )}
                                             </td>
                                             <td className="px-4 py-3 whitespace-nowrap">{m.interval} {t('common.days')}</td>
                                             <td className="px-4 py-3 whitespace-nowrap text-xs text-slate-600">
@@ -580,7 +702,7 @@ export const MaintenancePage = ({ user, onNavigate }: MaintenancePageProps) => {
                                                     <List className="w-3 h-3 mr-1" /> {m.generatedRequestCount || 0}
                                                 </button>
                                             </td>
-                                            <td className="px-4 py-3 whitespace-nowrap">{renderActiveBadge(m.isActive)}</td>
+                                            <td className="px-4 py-3 whitespace-nowrap text-center">{renderActiveBadge(m.isActive)}</td>
                                             <td className="px-4 py-3 text-right">
                                                 {user.role !== 'operator' && (
                                                     <div className="flex justify-end gap-1 opacity-0 group-hover:opacity-100 transition-opacity">
@@ -634,8 +756,8 @@ export const MaintenancePage = ({ user, onNavigate }: MaintenancePageProps) => {
                     onSave={handleSave}
                     selectedLocId={selectedLocId}
                     setSelectedLocId={setSelectedLocId}
-                    selectedWpId={selectedWpId}
-                    setSelectedWpId={setSelectedWpId}
+                    techRows={techRows}
+                    setTechRows={setTechRows}
                     errors={errors}
                     t={t}
                     lang={lang}
@@ -658,6 +780,8 @@ export const MaintenancePage = ({ user, onNavigate }: MaintenancePageProps) => {
             {runNowTemplate && (
                 <RunNowModal 
                     template={runNowTemplate} 
+                    technologies={technologies}
+                    lang={lang}
                     onConfirm={handleRunNow} 
                     onCancel={() => setRunNowTemplate(null)}
                     nextRunDate={calculateNextMaintenanceDate(runNowTemplate)}
@@ -676,13 +800,27 @@ export const MaintenancePage = ({ user, onNavigate }: MaintenancePageProps) => {
     );
 };
 
-const RunNowModal = ({ template, onConfirm, onCancel, nextRunDate }: any) => {
+const RunNowModal = ({ template, technologies, lang, onConfirm, onCancel, nextRunDate }: any) => {
+    const mTechs = getTechIds(template)
+        .map(id => technologies.find((t: Technology) => t.id === id))
+        .filter(Boolean) as Technology[];
+
     return (
         <Modal title="Okamžité vytvoření požadavku" onClose={onCancel}>
             <div className="space-y-4">
                 <div className="bg-amber-50 p-3 rounded border border-amber-100 text-sm text-amber-800">
                     <p className="font-bold mb-1 flex items-center"><Zap className="w-4 h-4 mr-1"/> Mimořádné spuštění</p>
                     <p>Chystáte se manuálně vytvořit požadavek pro šablonu: <strong>{template.title}</strong>.</p>
+                    {mTechs.length > 0 && (
+                        <div className="mt-2 pt-2 border-t border-amber-200/60">
+                            <span className="text-xs font-semibold block mb-1">Technologie v požadavku ({mTechs.length}):</span>
+                            <div className="space-y-0.5 text-xs">
+                                {mTechs.map(tech => (
+                                    <div key={tech.id}>• {getLocalized(tech.name, lang)}{tech.serialNumber ? ` (${tech.serialNumber})` : ''}</div>
+                                ))}
+                            </div>
+                        </div>
+                    )}
                 </div>
                 
                 <div className="text-sm text-slate-600">
@@ -750,68 +888,186 @@ const HistoryModal = ({ template, logs, loading, onClose }: any) => {
     );
 };
 
-// Refactored Modal for better readability (Same as before)
 const MaintModal = ({ 
     isOpen, onClose, data, setData, isEdit, onSave, 
-    selectedLocId, setSelectedLocId, selectedWpId, setSelectedWpId, errors, t, lang,
+    selectedLocId, setSelectedLocId, techRows, setTechRows, errors, t, lang,
     locations, workplaces, technologies, suppliers, users
 }: any) => {
-    
+    const [confirmRemoveIdx, setConfirmRemoveIdx] = useState<number | null>(null);
+
+    const syncTechIdsToData = (rows: { wpId: string; techId: string }[], locId = selectedLocId) => {
+        const validIds = Array.from(new Set(rows.map(r => r.techId).filter(Boolean)));
+        setData({
+            ...data,
+            locationId: locId,
+            techId: validIds[0] || '',
+            techIds: validIds
+        });
+    };
+
+    const handleLocationChange = (newLocId: string) => {
+        setSelectedLocId(newLocId);
+        const resetRows = [{ wpId: '', techId: '' }];
+        setTechRows(resetRows);
+        syncTechIdsToData(resetRows, newLocId);
+    };
+
+    const handleWpChange = (idx: number, newWpId: string) => {
+        const updated = techRows.map((row: any, i: number) => i === idx ? { wpId: newWpId, techId: '' } : row);
+        setTechRows(updated);
+        syncTechIdsToData(updated);
+    };
+
+    const handleTechChange = (idx: number, newTechId: string) => {
+        const updated = techRows.map((row: any, i: number) => i === idx ? { ...row, techId: newTechId } : row);
+        setTechRows(updated);
+        syncTechIdsToData(updated);
+    };
+
+    const handleAddTechRow = () => {
+        setTechRows([...techRows, { wpId: '', techId: '' }]);
+    };
+
+    const handleConfirmRemoveTech = () => {
+        if (confirmRemoveIdx === null) return;
+        const filtered = techRows.filter((_: any, i: number) => i !== confirmRemoveIdx);
+        const nextRows = filtered.length > 0 ? filtered : [{ wpId: '', techId: '' }];
+        setTechRows(nextRows);
+        syncTechIdsToData(nextRows);
+        setConfirmRemoveIdx(null);
+    };
+
     const toggleAllowedDay = (day: number) => {
         const currentDays = data.allowedDays || [];
         const newDays = currentDays.includes(day) 
             ? currentDays.filter((d:number) => d !== day) 
             : [...currentDays, day];
         setData({...data, allowedDays: newDays});
-    }
+    };
+
+    const lastRowHasTech = techRows.length > 0 && Boolean(techRows[techRows.length - 1].techId);
+    const availableWorkplacesForLoc = selectedLocId
+        ? workplaces.filter((w: any) => w.locationId === selectedLocId)
+        : [];
 
     return (
+    <>
     <Modal title={isEdit ? t('headers.edit_maintenance') : t('headers.new_maintenance')} onClose={onClose}>
         <div className="grid grid-cols-1 md:grid-cols-2 gap-4 max-h-[70vh] overflow-y-auto p-1">
-            {!isEdit && (
-                <div className="col-span-2 space-y-3 p-3 bg-slate-50 rounded border border-slate-100">
-                        <div>
-                            <label className="block text-xs font-medium text-slate-700 mb-1">{t('form.location')}</label>
-                            <select 
-                                className="w-full p-2 rounded border" 
-                                value={selectedLocId} 
-                                onChange={e => { setSelectedLocId(e.target.value); setSelectedWpId(''); setData({...data, techId: ''}); }}
-                            >
-                                <option value="">{t('option.select_location')}</option>
-                                {locations.map((l: any) => <option key={l.id} value={l.id}>{getLocalized(l.name, lang)}</option>)}
-                            </select>
-                        </div>
-                        {selectedLocId && (
-                            <div>
-                                <label className="block text-xs font-medium text-slate-700 mb-1">{t('form.workplace')}</label>
-                                <select 
-                                    className="w-full p-2 rounded border" 
-                                    value={selectedWpId} 
-                                    onChange={e => { setSelectedWpId(e.target.value); setData({...data, techId: ''}); }}
-                                >
-                                    <option value="">{t('option.select_wp')}</option>
-                                    {workplaces.filter((w: any) => w.locationId === selectedLocId).map((w: any) => <option key={w.id} value={w.id}>{getLocalized(w.name, lang)}</option>)}
-                                </select>
-                            </div>
-                        )}
-                        
-                        {/* Always show technology dropdown, but disabled or empty if no workplace */}
-                        <div>
-                            <label className="block text-xs font-medium text-slate-700 mb-1">{t('form.technology')} *</label>
-                            <select 
-                                className={`w-full border p-2 rounded ${errors.techId ? 'border-red-500' : ''} ${!selectedWpId ? 'bg-slate-100' : ''}`}
-                                value={data.techId} 
-                                onChange={e => setData({...data, techId: e.target.value})}
-                                disabled={!selectedWpId}
-                            >
-                                <option value="">{selectedWpId ? t('option.select_tech') : t('option.select_wp_first')}</option>
-                                {/* Fix for multiple workplaces: Check if workplaceIds includes selectedWpId */}
-                                {selectedWpId && technologies.filter((t: any) => t.workplaceIds?.includes(selectedWpId) && t.isVisible).map((t: any) => <option key={t.id} value={t.id}>{getLocalized(t.name, lang)}{t.serialNumber ? ` - ${t.serialNumber}` : ''}</option>)}
-                            </select>
-                            {errors.techId && <span className="text-xs text-red-500 font-bold">{errors.techId}</span>}
-                        </div>
+            <div className="col-span-2 space-y-3 p-3 bg-slate-50 rounded border border-slate-200">
+                <div>
+                    <label className="block text-xs font-medium text-slate-700 mb-1">{t('form.location')}</label>
+                    <select 
+                        className="w-full p-2 rounded border bg-white" 
+                        value={selectedLocId} 
+                        onChange={e => handleLocationChange(e.target.value)}
+                    >
+                        <option value="">{t('option.select_location')}</option>
+                        {locations.map((l: any) => <option key={l.id} value={l.id}>{getLocalized(l.name, lang)}</option>)}
+                    </select>
                 </div>
-            )}
+
+                {selectedLocId && (
+                    <div className="space-y-3">
+                        {techRows.map((row: { wpId: string; techId: string }, idx: number) => {
+                            const otherSelectedTechIds = techRows
+                                .filter((_: any, i: number) => i !== idx)
+                                .map((r: any) => r.techId)
+                                .filter(Boolean);
+
+                            const availableTechs = row.wpId
+                                ? technologies.filter((tech: Technology) => 
+                                    tech.workplaceIds?.includes(row.wpId) && 
+                                    tech.isVisible && 
+                                    !otherSelectedTechIds.includes(tech.id)
+                                  )
+                                : [];
+
+                            return (
+                                <div key={idx} className="p-3 bg-white rounded border border-slate-200 shadow-xs space-y-2">
+                                    <div className="flex items-center justify-between">
+                                        <span className="text-xs font-semibold text-slate-600">
+                                            {t('form.technology')} #{idx + 1}
+                                        </span>
+                                        {(row.techId || techRows.length > 1) && (
+                                            <button
+                                                type="button"
+                                                onClick={() => {
+                                                    if (row.techId) {
+                                                        setConfirmRemoveIdx(idx);
+                                                    } else {
+                                                        const filtered = techRows.filter((_: any, i: number) => i !== idx);
+                                                        setTechRows(filtered.length > 0 ? filtered : [{ wpId: '', techId: '' }]);
+                                                    }
+                                                }}
+                                                className="p-1 text-red-500 hover:bg-red-50 rounded transition-colors flex items-center gap-1 text-xs"
+                                                title={t('common.delete')}
+                                            >
+                                                <Trash className="w-4 h-4" />
+                                            </button>
+                                        )}
+                                    </div>
+
+                                    <div>
+                                        <label className="block text-xs font-medium text-slate-700 mb-1">{t('form.workplace')}</label>
+                                        <select 
+                                            className="w-full p-2 rounded border bg-white text-sm" 
+                                            value={row.wpId} 
+                                            onChange={e => handleWpChange(idx, e.target.value)}
+                                        >
+                                            <option value="">{t('option.select_wp')}</option>
+                                            {availableWorkplacesForLoc.map((w: any) => (
+                                                <option key={w.id} value={w.id}>{getLocalized(w.name, lang)}</option>
+                                            ))}
+                                        </select>
+                                    </div>
+
+                                    <div>
+                                        <label className="block text-xs font-medium text-slate-700 mb-1">{t('form.technology')} *</label>
+                                        <div className="flex items-center gap-2">
+                                            <select 
+                                                className={`w-full border p-2 rounded text-sm ${errors.techId && idx === 0 && !row.techId ? 'border-red-500' : ''} ${!row.wpId ? 'bg-slate-100' : 'bg-white'}`}
+                                                value={row.techId} 
+                                                onChange={e => handleTechChange(idx, e.target.value)}
+                                                disabled={!row.wpId}
+                                            >
+                                                <option value="">{row.wpId ? t('option.select_tech') : t('option.select_wp_first')}</option>
+                                                {availableTechs.map((tech: any) => (
+                                                    <option key={tech.id} value={tech.id}>
+                                                        {getLocalized(tech.name, lang)}{tech.serialNumber ? ` - ${tech.serialNumber}` : ''}
+                                                    </option>
+                                                ))}
+                                            </select>
+                                            {row.techId && (
+                                                <button
+                                                    type="button"
+                                                    onClick={() => setConfirmRemoveIdx(idx)}
+                                                    className="p-2 text-red-500 hover:bg-red-50 rounded border border-red-200 transition-colors shrink-0"
+                                                    title={t('common.delete')}
+                                                >
+                                                    <Trash className="w-4 h-4" />
+                                                </button>
+                                            )}
+                                        </div>
+                                    </div>
+                                </div>
+                            );
+                        })}
+
+                        {lastRowHasTech && (
+                            <button
+                                type="button"
+                                onClick={handleAddTechRow}
+                                className="w-full py-2 px-3 border-2 border-dashed border-blue-300 bg-blue-50/40 text-blue-600 hover:bg-blue-50 hover:border-blue-400 rounded flex items-center justify-center gap-1.5 text-sm font-medium transition-colors"
+                            >
+                                <Plus className="w-4 h-4" /> {t('action.add_next_technology')}
+                            </button>
+                        )}
+                    </div>
+                )}
+
+                {errors.techId && <span className="text-xs text-red-500 font-bold block">{errors.techId}</span>}
+            </div>
 
             <div className="col-span-2">
                     <label className="block text-xs font-medium text-slate-700 mb-1">{t('form.name')}</label>
@@ -931,4 +1187,14 @@ const MaintModal = ({
             <button onClick={onSave} className="bg-blue-600 text-white px-4 py-2 rounded hover:bg-blue-700">{t('common.save')}</button>
         </div>
     </Modal>
+
+    {confirmRemoveIdx !== null && (
+        <ConfirmModal
+            title={t('modal.remove_tech_title')}
+            message={t('msg.confirm_remove_tech')}
+            onConfirm={handleConfirmRemoveTech}
+            onCancel={() => setConfirmRemoveIdx(null)}
+        />
+    )}
+    </>
 )};
