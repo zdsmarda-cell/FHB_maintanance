@@ -47,26 +47,28 @@ const toLocalDateStr = (input: string | Date | undefined | null): string => {
     return `${y}-${m}-${day}`;
 };
 
-const getClosedDateForRequest = (r: Request): Date | null => {
-    if (r.history && Array.isArray(r.history) && r.history.length > 0) {
-        // Find the latest status_change to solved (or last status_change when state === 'solved')
-        const solvedEntries = r.history.filter(
-            h => h.action === 'status_change' && (!h.newValue || h.newValue === 'solved') && h.date
-        );
-        if (solvedEntries.length > 0) {
-            const last = solvedEntries[solvedEntries.length - 1];
-            const d = new Date(last.date);
-            if (!isNaN(d.getTime())) return d;
-        }
+const parseLocalDate = (input: string | Date | undefined | null): Date | null => {
+    if (!input) return null;
+    if (input instanceof Date) {
+        return isNaN(input.getTime()) ? null : input;
     }
-    const fallback = r.plannedResolutionDate || r.createdDate;
-    if (!fallback) return null;
-    if (typeof fallback === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(fallback.trim())) {
-        const [y, m, day] = fallback.trim().split('-').map(Number);
+    const str = String(input).trim();
+    const datePart = str.slice(0, 10);
+    if (/^\d{4}-\d{2}-\d{2}$/.test(datePart)) {
+        const [y, m, day] = datePart.split('-').map(Number);
         return new Date(y, m - 1, day, 12, 0, 0);
     }
-    const d = new Date(fallback);
+    const d = new Date(str);
     return isNaN(d.getTime()) ? null : d;
+};
+
+const getClosedDateForRequest = (r: Request): Date | null => {
+    // Always use the resolution date attribute (plannedResolutionDate / Termín vyřešení), which can be set retroactively
+    if (r.plannedResolutionDate) {
+        const resDate = parseLocalDate(r.plannedResolutionDate);
+        if (resDate) return resDate;
+    }
+    return parseLocalDate(r.createdDate);
 };
 
 export const BudgetPage: React.FC<BudgetPageProps> = ({ user, onNavigate }) => {
@@ -122,23 +124,15 @@ export const BudgetPage: React.FC<BudgetPageProps> = ({ user, onNavigate }) => {
             yearsSet.add(y);
         }
 
-        // Check all existing requests for past years
+        // Check all existing requests for past years based on resolution date (or created date fallback)
         requests.forEach(r => {
-            const candidateDates: (string | undefined)[] = [
-                r.createdDate,
-                r.plannedResolutionDate,
-                ...(Array.isArray(r.history) ? r.history.map(h => h.date) : [])
-            ];
-            candidateDates.forEach(dStr => {
-                if (!dStr) return;
-                const d = new Date(dStr);
-                if (!isNaN(d.getTime())) {
-                    const y = d.getFullYear();
-                    if (y < currentYear && y >= 2000) {
-                        yearsSet.add(y);
-                    }
+            const d = parseLocalDate(r.plannedResolutionDate || r.createdDate);
+            if (d) {
+                const y = d.getFullYear();
+                if (y < currentYear && y >= 2000) {
+                    yearsSet.add(y);
                 }
-            });
+            }
         });
 
         return Array.from(yearsSet).sort((a, b) => a - b);
@@ -655,7 +649,7 @@ export const BudgetPage: React.FC<BudgetPageProps> = ({ user, onNavigate }) => {
                                                         </div>
                                                     )}
                                                     <div className="text-xs text-slate-400 mt-1">
-                                                        {t('status.solved')}: {item.closedDate.toLocaleDateString()}
+                                                        {t('form.planned_resolution_date')}: {item.closedDate.toLocaleDateString()}
                                                     </div>
                                                 </div>
                                                 <div className="font-bold text-emerald-700 whitespace-nowrap">
