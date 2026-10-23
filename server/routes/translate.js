@@ -82,9 +82,8 @@ router.post('/', async (req, res) => {
 
     } catch (error) {
         console.error("Translation API Error:", error.message);
-        // Fallback to avoid breaking the app flow
+        // Fallback to avoid breaking the app flow (do not include error string in returned JSON as it gets saved to DB columns)
         const fallback = fallbackTranslate(text);
-        fallback.error = error.message; // Add error message to help debugging in production
         res.json(fallback);
     }
 });

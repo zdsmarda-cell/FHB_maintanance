@@ -194,9 +194,18 @@ export const prepareMultilingual = async (text: string): Promise<string> => {
 
     try {
         const translations = await api.post('/translate', { text });
-        return JSON.stringify(translations);
+        if (!translations || typeof translations !== 'object' || translations.error) {
+            return text;
+        }
+        const cleanTranslations = {
+            cs: translations.cs || text,
+            en: translations.en || text,
+            uk: translations.uk || text
+        };
+        return JSON.stringify(cleanTranslations);
     } catch (e) {
         console.error("[Translate] API Failed, saving raw text:", e);
         return text;
     }
 };
+

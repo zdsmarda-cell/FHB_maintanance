@@ -32,27 +32,47 @@ router.get('/', async (req, res) => {
 // Update Supplier
 router.put('/:id', async (req, res) => {
     const { id } = req.params;
-    const { name, address, ic, dic, email, phone, description } = req.body;
+    const { name, address = {}, ic, dic, email, phone, description } = req.body;
+    const params = [name, address.street || '', address.number || '', address.zip || '', address.city || '', address.country || '', ic || '', dic || '', email || '', phone || '', description || '', id];
+    const sql = `UPDATE suppliers SET name=?, street=?, number=?, zip=?, city=?, country=?, ic=?, dic=?, email=?, phone=?, description=? WHERE id=?`;
     try {
-        await pool.query(
-            `UPDATE suppliers SET name=?, street=?, number=?, zip=?, city=?, country=?, ic=?, dic=?, email=?, phone=?, description=? WHERE id=?`,
-            [name, address.street, address.number, address.zip, address.city, address.country, ic, dic, email, phone, description, id]
-        );
+        await pool.query(sql, params);
         res.json({ id, ...req.body });
-    } catch (err) { res.status(500).json({ error: err.message }); }
+    } catch (err) {
+        if (err.code === 'ER_DATA_TOO_LONG' || (err.message && err.message.includes('Data too long'))) {
+            try {
+                await pool.query('ALTER TABLE suppliers MODIFY name TEXT NOT NULL');
+                await pool.query(sql, params);
+                return res.json({ id, ...req.body });
+            } catch (retryErr) {
+                return res.status(500).json({ error: retryErr.message });
+            }
+        }
+        res.status(500).json({ error: err.message });
+    }
 });
 
 // Create Supplier
 router.post('/', async (req, res) => {
-    const { name, address, ic, dic, email, phone, description } = req.body;
+    const { name, address = {}, ic, dic, email, phone, description } = req.body;
+    const id = crypto.randomUUID();
+    const params = [id, name, address.street || '', address.number || '', address.zip || '', address.city || '', address.country || '', ic || '', dic || '', email || '', phone || '', description || ''];
+    const sql = `INSERT INTO suppliers (id, name, street, number, zip, city, country, ic, dic, email, phone, description) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`;
     try {
-        const id = crypto.randomUUID();
-        await pool.query(
-            `INSERT INTO suppliers (id, name, street, number, zip, city, country, ic, dic, email, phone, description) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-            [id, name, address.street, address.number, address.zip, address.city, address.country, ic, dic, email, phone, description]
-        );
+        await pool.query(sql, params);
         res.json({ id, name, address, ic, dic, email, phone, description });
-    } catch (err) { res.status(500).json({ error: err.message }); }
+    } catch (err) {
+        if (err.code === 'ER_DATA_TOO_LONG' || (err.message && err.message.includes('Data too long'))) {
+            try {
+                await pool.query('ALTER TABLE suppliers MODIFY name TEXT NOT NULL');
+                await pool.query(sql, params);
+                return res.json({ id, name, address, ic, dic, email, phone, description });
+            } catch (retryErr) {
+                return res.status(500).json({ error: retryErr.message });
+            }
+        }
+        res.status(500).json({ error: err.message });
+    }
 });
 
 // --- Contacts ---

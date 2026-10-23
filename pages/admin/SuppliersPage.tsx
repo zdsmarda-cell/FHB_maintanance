@@ -101,11 +101,25 @@ export const SuppliersPage = ({ onNavigate, user }: SuppliersPageProps) => {
         if(!validateForm(newSup)) return;
         setSaving(true);
         try {
-            const translatedName = await prepareMultilingual(newSup.name);
+            let translatedName = await prepareMultilingual(newSup.name);
+            if (translatedName.length > 250) {
+                translatedName = newSup.name.trim();
+            }
             const payload = { ...newSup, name: translatedName };
 
-            if(isMock) db.suppliers.add(payload);
-            else await api.post('/suppliers', payload);
+            if(isMock) {
+                db.suppliers.add(payload);
+            } else {
+                try {
+                    await api.post('/suppliers', payload);
+                } catch (postErr: any) {
+                    if (postErr?.message?.includes('Data too long') && translatedName !== newSup.name.trim()) {
+                        await api.post('/suppliers', { ...newSup, name: newSup.name.trim().slice(0, 250) });
+                    } else {
+                        throw postErr;
+                    }
+                }
+            }
             setNewSup({ name: '', address: emptyAddress, isVisible: true, ic: '', dic: '', email: '', phone: '', description: '' });
             setIsCreateOpen(false);
             refresh();
@@ -118,11 +132,25 @@ export const SuppliersPage = ({ onNavigate, user }: SuppliersPageProps) => {
         if(!validateForm(editingSup)) return;
         setSaving(true);
         try {
-            const translatedName = await prepareMultilingual(editingSup.name);
+            let translatedName = await prepareMultilingual(editingSup.name);
+            if (translatedName.length > 250) {
+                translatedName = editingSup.name.trim();
+            }
             const payload = { ...editingSup, name: translatedName };
 
-            if(isMock) db.suppliers.update(editingSup.id, payload);
-            else await api.put(`/suppliers/${editingSup.id}`, payload);
+            if(isMock) {
+                db.suppliers.update(editingSup.id, payload);
+            } else {
+                try {
+                    await api.put(`/suppliers/${editingSup.id}`, payload);
+                } catch (putErr: any) {
+                    if (putErr?.message?.includes('Data too long') && translatedName !== editingSup.name.trim()) {
+                        await api.put(`/suppliers/${editingSup.id}`, { ...editingSup, name: editingSup.name.trim().slice(0, 250) });
+                    } else {
+                        throw putErr;
+                    }
+                }
+            }
             setEditingSup(null);
             refresh();
         } catch(e) { console.error(e); }

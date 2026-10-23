@@ -381,6 +381,15 @@ const migrations = [
             `UPDATE maintenances SET tech_ids = JSON_ARRAY(tech_id) WHERE tech_ids IS NULL AND tech_id IS NOT NULL`,
             `UPDATE requests SET tech_ids = JSON_ARRAY(tech_id) WHERE tech_ids IS NULL AND tech_id IS NOT NULL`
         ]
+    },
+    {
+        name: '025_expand_name_columns_to_text',
+        up: [
+            `ALTER TABLE suppliers MODIFY name TEXT NOT NULL`,
+            `ALTER TABLE technologies MODIFY name TEXT NOT NULL`,
+            `ALTER TABLE projects MODIFY name TEXT NOT NULL`,
+            `ALTER TABLE maintenances MODIFY title TEXT NOT NULL`
+        ]
     }
 ];
 
