@@ -139,10 +139,12 @@ interface MultiSelectProps {
     options: { id: string, name: string }[];
     selectedIds: string[];
     onChange: (ids: string[]) => void;
+    searchable?: boolean;
 }
 
-export const MultiSelect = ({ label, options, selectedIds, onChange }: MultiSelectProps) => {
+export const MultiSelect = ({ label, options, selectedIds, onChange, searchable = false }: MultiSelectProps) => {
     const [isOpen, setIsOpen] = useState(false);
+    const [searchQuery, setSearchQuery] = useState('');
     const { t } = useI18n();
     const containerRef = useRef<HTMLDivElement>(null);
 
@@ -157,6 +159,10 @@ export const MultiSelect = ({ label, options, selectedIds, onChange }: MultiSele
         return () => document.removeEventListener('mousedown', handleClickOutside);
     }, []);
 
+    useEffect(() => {
+        if (!isOpen) setSearchQuery('');
+    }, [isOpen]);
+
     const toggleOption = (id: string) => {
         if (selectedIds.includes(id)) {
             onChange(selectedIds.filter(x => x !== id));
@@ -164,6 +170,10 @@ export const MultiSelect = ({ label, options, selectedIds, onChange }: MultiSele
             onChange([...selectedIds, id]);
         }
     };
+
+    const filteredOptions = searchable && searchQuery.trim()
+        ? options.filter(option => option.name.toLowerCase().includes(searchQuery.trim().toLowerCase()))
+        : options;
 
     const displayText = selectedIds.length === 0 
         ? t('common.all') 
@@ -173,27 +183,46 @@ export const MultiSelect = ({ label, options, selectedIds, onChange }: MultiSele
         <div className="relative" ref={containerRef}>
             <div className="mb-1 text-xs text-slate-500 font-medium">{label}</div>
             <button 
+                type="button"
                 onClick={() => setIsOpen(!isOpen)}
                 className="w-full bg-white border rounded p-1.5 text-sm flex justify-between items-center text-left"
             >
                 <span className="truncate block">{displayText}</span>
-                <ChevronDown className="w-4 h-4 text-slate-400" />
+                <ChevronDown className="w-4 h-4 text-slate-400 flex-shrink-0 ml-1" />
             </button>
             
             {isOpen && (
-                <div className="absolute z-20 mt-1 w-full bg-white border rounded shadow-lg max-h-48 overflow-y-auto">
-                    {options.map(option => (
-                        <div 
-                            key={option.id} 
-                            onClick={() => toggleOption(option.id)}
-                            className="p-2 hover:bg-slate-50 cursor-pointer flex items-center text-sm"
-                        >
-                            <div className={`w-4 h-4 border rounded mr-2 flex items-center justify-center ${selectedIds.includes(option.id) ? 'bg-blue-600 border-blue-600' : 'border-slate-300'}`}>
-                                {selectedIds.includes(option.id) && <Check className="w-3 h-3 text-white" />}
-                            </div>
-                            <span className="truncate">{option.name}</span>
+                <div className="absolute z-20 mt-1 w-full bg-white border rounded shadow-lg max-h-64 flex flex-col overflow-hidden">
+                    {searchable && (
+                        <div className="p-1.5 border-b border-slate-100 bg-slate-50 flex-shrink-0">
+                            <input
+                                type="text"
+                                value={searchQuery}
+                                onChange={e => setSearchQuery(e.target.value)}
+                                placeholder={t('common.search')}
+                                className="w-full px-2 py-1 text-xs border border-slate-200 rounded bg-white focus:outline-none focus:border-blue-500"
+                                autoFocus
+                            />
                         </div>
-                    ))}
+                    )}
+                    <div className="overflow-y-auto max-h-48">
+                        {filteredOptions.length === 0 ? (
+                            <div className="p-2 text-xs text-slate-400 text-center">-</div>
+                        ) : (
+                            filteredOptions.map(option => (
+                                <div 
+                                    key={option.id} 
+                                    onClick={() => toggleOption(option.id)}
+                                    className="p-2 hover:bg-slate-50 cursor-pointer flex items-center text-sm"
+                                >
+                                    <div className={`w-4 h-4 border rounded mr-2 flex-shrink-0 flex items-center justify-center ${selectedIds.includes(option.id) ? 'bg-blue-600 border-blue-600' : 'border-slate-300'}`}>
+                                        {selectedIds.includes(option.id) && <Check className="w-3 h-3 text-white" />}
+                                    </div>
+                                    <span className="truncate">{option.name}</span>
+                                </div>
+                            ))
+                        )}
+                    </div>
                 </div>
             )}
         </div>

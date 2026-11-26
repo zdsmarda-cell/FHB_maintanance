@@ -3,8 +3,8 @@ import { db, api, isProductionDomain } from '../../lib/db';
 import { useI18n } from '../../lib/i18n';
 import { Maintenance, Request, Technology, User } from '../../lib/types';
 import { calculateNextMaintenanceDate, getLocalized, getTechIds } from '../../lib/helpers';
-import { Loader, Euro, Calendar, CheckCircle2, ChevronLeft, ChevronRight, Eye, Wrench, ClipboardCheck } from 'lucide-react';
-import { Modal } from '../../components/Shared';
+import { Loader, Euro, Calendar, CheckCircle2, ChevronLeft, ChevronRight, Eye, Wrench, ClipboardCheck, Filter, X } from 'lucide-react';
+import { Modal, MultiSelect } from '../../components/Shared';
 
 interface BudgetPageProps {
     user: User;
@@ -81,6 +81,7 @@ export const BudgetPage: React.FC<BudgetPageProps> = ({ user, onNavigate }) => {
     const [maintenances, setMaintenances] = useState<Maintenance[]>([]);
     const [requests, setRequests] = useState<Request[]>([]);
     const [technologies, setTechnologies] = useState<Technology[]>([]);
+    const [selectedTechIds, setSelectedTechIds] = useState<string[]>([]);
     const [detailMonth, setDetailMonth] = useState<number | null>(null);
 
     useEffect(() => {
@@ -145,6 +146,15 @@ export const BudgetPage: React.FC<BudgetPageProps> = ({ user, onNavigate }) => {
         }
     }, [availableYears, selectedYear, currentYear]);
 
+    const localizedTechOptions = useMemo(() => {
+        return technologies
+            .map(tech => ({
+                id: tech.id,
+                name: getLocalized(tech.name, lang)
+            }))
+            .sort((a, b) => a.name.localeCompare(b.name, lang));
+    }, [technologies, lang]);
+
     // Project all planned maintenance occurrences up to currentYear + 3 for which requests have NOT yet been created
     const allPlannedOccurrences = useMemo(() => {
         const maxFutureYear = currentYear + 3;
@@ -152,6 +162,10 @@ export const BudgetPage: React.FC<BudgetPageProps> = ({ user, onNavigate }) => {
 
         maintenances.forEach(m => {
             if (!m.isActive) return;
+            if (selectedTechIds.length > 0) {
+                const itemTechIds = getTechIds(m);
+                if (!itemTechIds.some(id => selectedTechIds.includes(id))) return;
+            }
             const price = Number(m.price) || 0;
 
             const firstDate = calculateNextMaintenanceDate(m);
@@ -201,13 +215,17 @@ export const BudgetPage: React.FC<BudgetPageProps> = ({ user, onNavigate }) => {
         });
 
         return occurrences;
-    }, [maintenances, requests, currentYear]);
+    }, [maintenances, requests, currentYear, selectedTechIds]);
 
     // Closed & paid requests (state === 'solved' and estimatedCost > 0)
     const allClosedPaidRequests = useMemo(() => {
         const items: ClosedPaidRequestItem[] = [];
         requests.forEach(r => {
             if (r.state !== 'solved') return;
+            if (selectedTechIds.length > 0) {
+                const itemTechIds = getTechIds(r);
+                if (!itemTechIds.some(id => selectedTechIds.includes(id))) return;
+            }
             const cost = Number(r.estimatedCost) || 0;
             if (cost <= 0) return;
             const closedDate = getClosedDateForRequest(r);
@@ -220,7 +238,7 @@ export const BudgetPage: React.FC<BudgetPageProps> = ({ user, onNavigate }) => {
             });
         });
         return items;
-    }, [requests]);
+    }, [requests, selectedTechIds]);
 
     // Aggregate per calendar month (0..11) for selectedYear
     const monthsData: MonthBudgetData[] = useMemo(() => {
@@ -346,6 +364,59 @@ export const BudgetPage: React.FC<BudgetPageProps> = ({ user, onNavigate }) => {
                         <ChevronRight className="w-4 h-4 text-slate-600" />
                     </button>
                 </div>
+            </div>
+
+            {/* Technology Multi-Select Filter */}
+            <div className="bg-white p-4 rounded-lg shadow-sm border border-slate-200 space-y-3">
+                <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-3">
+                    <div className="w-full sm:w-80">
+                        <MultiSelect
+                            label={t('col.technology')}
+                            options={localizedTechOptions}
+                            selectedIds={selectedTechIds}
+                            onChange={setSelectedTechIds}
+                            searchable
+                        />
+                    </div>
+                    {selectedTechIds.length > 0 && (
+                        <button
+                            type="button"
+                            onClick={() => setSelectedTechIds([])}
+                            className="text-xs text-blue-600 hover:text-blue-800 font-medium flex items-center gap-1 self-start sm:self-end py-1.5"
+                        >
+                            <X className="w-3.5 h-3.5" />
+                            {t('common.clear_filter')}
+                        </button>
+                    )}
+                </div>
+
+                {selectedTechIds.length > 0 && (
+                    <div className="flex flex-wrap items-center gap-1.5 pt-2 border-t border-slate-100">
+                        <span className="text-xs text-slate-400 flex items-center gap-1 mr-1">
+                            <Filter className="w-3 h-3" />
+                            {t('common.filter')}:
+                        </span>
+                        {selectedTechIds.map(id => {
+                            const techOpt = localizedTechOptions.find(o => o.id === id);
+                            if (!techOpt) return null;
+                            return (
+                                <span
+                                    key={id}
+                                    className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-blue-50 text-blue-700 border border-blue-200 text-xs font-medium"
+                                >
+                                    {techOpt.name}
+                                    <button
+                                        type="button"
+                                        onClick={() => setSelectedTechIds(prev => prev.filter(x => x !== id))}
+                                        className="hover:text-blue-900"
+                                    >
+                                        <X className="w-3 h-3" />
+                                    </button>
+                                </span>
+                            );
+                        })}
+                    </div>
+                )}
             </div>
 
             {/* Annual Summary Cards */}
